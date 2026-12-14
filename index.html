@@ -45,6 +45,8 @@
   .tab-active { color: #14213D !important; }
   .tab-active .tabicon-wrap { background: rgba(242,169,59,0.16); }
   .hidden { display: none; }
+  html:has(#driver-summary[open]) { overflow: hidden; }
+  #driver-summary summary::-webkit-details-marker { display: none; }
   ::-webkit-scrollbar { height: 6px; width: 6px; }
 </style>
 </head>
@@ -78,6 +80,7 @@
   <script src="shifts.js"></script>
   <script src="advances.js"></script>
   <script src="dosatuy-ref.js"></script>
+  <script src="driver-summary.js"></script>
   <script src="auth.js"></script>
 </body>
 </html>

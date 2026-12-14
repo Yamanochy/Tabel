@@ -4,6 +4,7 @@
 // ============================================================
 
 let advancesCache = [];
+let advancesLoaded = false;
 let advancesUnsub = null;
 let advanceFormOpen = false;
 let advanceSelectedFiles = [];
@@ -13,6 +14,7 @@ function subscribeAdvances() {
   advancesUnsub = db.collection("tabelAdvances").orderBy("date", "desc")
     .onSnapshot((snap) => {
       advancesCache = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      advancesLoaded = true;
       if (currentTab === "advances" && !advanceFormOpen) render();
       if (currentTab === "summary") render();
     }, (err) => console.error(err));

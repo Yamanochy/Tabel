@@ -8,18 +8,21 @@
 
 let dosatuyTtnCache = [];
 let dosatuyMaintCache = [];
+let dosatuyTtnLoaded = false, dosatuyMaintLoaded = false;
 let dosatuyUnsub1 = null, dosatuyUnsub2 = null;
 
 function subscribeDosatuyRef() {
   if (!dosatuyUnsub1) {
     dosatuyUnsub1 = db.collection("ttnDocs").onSnapshot((snap) => {
       dosatuyTtnCache = snap.docs.map((d) => d.data());
+      dosatuyTtnLoaded = true;
       if (currentTab === "dosatuy" || currentTab === "summary") render();
     }, () => {});
   }
   if (!dosatuyUnsub2) {
     dosatuyUnsub2 = db.collection("maintenanceDocs").onSnapshot((snap) => {
       dosatuyMaintCache = snap.docs.map((d) => d.data());
+      dosatuyMaintLoaded = true;
       if (currentTab === "dosatuy" || currentTab === "summary") render();
     }, () => {});
   }
@@ -28,6 +31,16 @@ function subscribeDosatuyRef() {
 function maintBasePayRef(doc) {
   if (doc.type === "Ремонт" && doc.repairPrice) return Number(doc.repairPrice);
   return 6000;
+}
+
+// Одинаковые начисления для сводки, вкладки «Досатуй» и истории водителя.
+function forEachDosatuyPay(visit) {
+  dosatuyTtnCache.forEach((d) => visit(d.driverName, d.ttnDate, 6000, "trip", d));
+  dosatuyMaintCache.forEach((m) => {
+    const workers = [m.primaryWorker, m.secondaryWorker].filter(Boolean);
+    const share = workers.length === 2 ? Math.round(maintBasePayRef(m) / 2) : maintBasePayRef(m);
+    workers.forEach((w) => visit(w, m.date, share, "maint", m));
+  });
 }
 
 // { name -> { shifts, maint, total } } за выбранный месяц — используется
@@ -43,21 +56,12 @@ function computeDosatuyTotals() {
     return perKey[key];
   };
 
-  dosatuyTtnCache.forEach((d) => {
-    if (!inSelectedMonth(d.ttnDate, selectedYear, selectedMonth)) return;
-    const rec = ensure(d.driverName);
-    rec.shifts += 1;
-    rec.total += 6000;
-  });
-  dosatuyMaintCache.forEach((m) => {
-    if (!inSelectedMonth(m.date, selectedYear, selectedMonth)) return;
-    const workers = [m.primaryWorker, m.secondaryWorker].filter(Boolean);
-    const share = workers.length === 2 ? Math.round(maintBasePayRef(m) / 2) : maintBasePayRef(m);
-    workers.forEach((w) => {
-      const rec = ensure(w);
-      rec.maint += share;
-      rec.total += share;
-    });
+  forEachDosatuyPay((name, date, amount, kind) => {
+    if (!inSelectedMonth(date, selectedYear, selectedMonth)) return;
+    const rec = ensure(name);
+    if (kind === "trip") rec.shifts += 1;
+    else rec.maint += amount;
+    rec.total += amount;
   });
 
   const out = {};

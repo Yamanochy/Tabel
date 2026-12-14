@@ -2,7 +2,7 @@
 // SERVICE WORKER — офлайн-кэш приложения.
 // ============================================================
 
-const VERSION = "tabel-v7";
+const VERSION = "tabel-v8";
 
 // Свои файлы — без них приложение офлайн не запустится вообще.
 // Если хоть один не скачался, установка ДОЛЖНА провалиться, чтобы
@@ -17,6 +17,7 @@ const CORE_ASSETS = [
   "./shifts.js",
   "./advances.js",
   "./dosatuy-ref.js",
+  "./driver-summary.js",
   "./offline-queue.js",
   "./xl-sheet.js",
   "./auth.js",

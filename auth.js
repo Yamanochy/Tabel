@@ -11,6 +11,7 @@ const authScreen = document.getElementById("auth-screen");
 const shell = document.getElementById("app-shell");
 
 function renderAuthScreen(message = "", isError = false) {
+  document.getElementById("driver-summary")?.close();
   authScreen.classList.remove("hidden");
   shell.classList.add("hidden");
   authScreen.innerHTML = `

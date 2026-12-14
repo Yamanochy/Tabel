@@ -42,20 +42,28 @@ function todayISO() {
   const d = new Date();
   return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 }
+function datePeriod(dateStr) {
+  const d = new Date(dateStr + "T00:00:00");
+  return { year: d.getFullYear(), month: d.getMonth() };
+}
 function inSelectedMonth(dateStr, year, month) {
   if (!dateStr) return false;
-  const d = new Date(dateStr + "T00:00:00");
-  return d.getFullYear() === year && d.getMonth() === month;
+  const period = datePeriod(dateStr);
+  return period.year === year && period.month === month;
 }
 
 // Аванс относится к расчётному месяцу (за какой месяц выдан), а не к дате
 // перевода: 11 сентября можно выдать аванс за август. Если у старых записей
 // расчётного месяца ещё нет — берём месяц из даты платежа, как было раньше.
-function advanceInSelectedMonth(a, year, month) {
+function advancePeriod(a) {
   if (a.periodYear !== undefined && a.periodMonth !== undefined) {
-    return a.periodYear === year && a.periodMonth === month;
+    return { year: a.periodYear, month: a.periodMonth };
   }
-  return inSelectedMonth(a.date, year, month);
+  return datePeriod(a.date);
+}
+function advanceInSelectedMonth(a, year, month) {
+  const period = advancePeriod(a);
+  return period.year === year && period.month === month;
 }
 
 // ---------- сопоставление одного и того же человека при разном написании ФИО ----------
@@ -124,6 +132,7 @@ function wireNav() {
 }
 
 function render() {
+  if (currentTab !== "summary") document.getElementById("driver-summary")?.close();
   if (currentTab === "summary") renderSummary();
   else if (currentTab === "shifts") renderShifts();
   else if (currentTab === "advances") renderAdvances();
@@ -226,24 +235,39 @@ function renderSummary() {
       const t = combined[name];
       const earned = t.nsk + t.dosatuy;
       const remain = earned - t.advanced;
-      const row = el("div", "p-4");
+      const row = el("button", "block w-full p-4 text-left hover:bg-slate-50 active:bg-slate-100 focus-visible:outline-offset-[-3px]");
+      row.type = "button";
+      row.setAttribute("aria-haspopup", "dialog");
+      row.onclick = () => {
+        // На слабой связи часть файлов могла прийти из прежнего офлайн-кэша.
+        if (typeof openDriverSummary !== "function" || typeof forEachDosatuyPay !== "function"
+            || typeof shiftsLoaded === "undefined" || typeof advancesLoaded === "undefined") {
+          alert("Карточка ещё не загрузилась. Открой Табель заново при стабильной связи.");
+          return;
+        }
+        openDriverSummary(name);
+      };
       const breakdown = (t.nsk && t.dosatuy)
-        ? `<div class="text-[11px] text-slate-400">Новосибирск ${fmtMoney(t.nsk)} + Досатуй ${fmtMoney(t.dosatuy)}</div>`
+        ? `<span class="block text-[11px] text-slate-500">Новосибирск ${fmtMoney(t.nsk)} + Досатуй ${fmtMoney(t.dosatuy)}</span>`
         : "";
       row.innerHTML = `
-        <div class="font-semibold text-slate-800">${escapeHtml(name)}</div>
+        <span class="flex items-center justify-between gap-2 font-semibold text-slate-800">
+          <span class="min-w-0 break-words">${escapeHtml(name)}</span>
+          <svg aria-hidden="true" class="shrink-0 text-slate-400" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+        </span>
         ${breakdown}
-        <div class="grid grid-cols-3 gap-2 text-center mt-2">
-          <div><div class="text-[10px] text-slate-400">Начислено</div><div class="font-num font-bold text-diesel text-sm">${fmtMoney(earned)}</div></div>
-          <div><div class="text-[10px] text-slate-400">Аванс</div><div class="font-num font-bold text-route-600 text-sm">${fmtMoney(t.advanced)}</div></div>
-          <div><div class="text-[10px] text-slate-400">Остаток</div><div class="font-num font-bold ${remain < 0 ? "text-brick" : "text-shift"} text-sm">${fmtMoney(remain)}</div></div>
-        </div>`;
+        <span class="grid grid-cols-3 gap-2 text-center mt-2">
+          <span><span class="block text-[10px] text-slate-500">Начислено</span><span class="font-num font-bold text-diesel text-sm">${fmtMoney(earned)}</span></span>
+          <span><span class="block text-[10px] text-slate-500">Аванс</span><span class="font-num font-bold text-route-600 text-sm">${fmtMoney(t.advanced)}</span></span>
+          <span><span class="block text-[10px] text-slate-500">Остаток</span><span class="font-num font-bold ${remain < 0 ? "text-brick" : "text-shift"} text-sm">${fmtMoney(remain)}</span></span>
+        </span>`;
       body.appendChild(row);
     });
     card.appendChild(body);
   }
   wrap.appendChild(card);
   app.appendChild(wrap);
+  document.getElementById("driver-summary")?.refresh();
 }
 
 function statCard(label, value, colorClass) {
@@ -262,7 +286,11 @@ function driverBankInfo(name) {
   // где заполнены, чтобы строка реестра не осталась пустой.
   const hasBank = (d) => !!(d.bankName || d.bankAccount);
   const match = same.find((d) => d.active !== false && hasBank(d)) || same.find(hasBank) || same[0];
-  return { bank: (match && match.bankName) || "", account: (match && match.bankAccount) || "" };
+  const active = same.filter((d) => d.active !== false);
+  return {
+    bank: (match && match.bankName) || "", account: (match && match.bankAccount) || "",
+    source: match, profile: active[0] || match, multipleActive: active.length > 1,
+  };
 }
 
 // Реестр на выплату и детализация — в том же оформлении, что реестр

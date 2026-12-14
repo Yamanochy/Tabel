@@ -11,6 +11,7 @@
 // ============================================================
 
 let shiftsCache = [];
+let shiftsLoaded = false;
 let shiftsUnsub = null;
 // заказчики — справочник приложения «Смена» (nskConfig/lists). Пока
 // руководитель ни разу не открыл новую «Смену», документа нет, и поле
@@ -26,6 +27,7 @@ function subscribeShifts() {
   shiftsUnsub = db.collection("tabelShifts").orderBy("date", "desc")
     .onSnapshot((snap) => {
       shiftsCache = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      shiftsLoaded = true;
       if (currentTab === "shifts" && !shiftFormOpen) render();
       if (currentTab === "summary") render();
     }, (err) => console.error(err));
