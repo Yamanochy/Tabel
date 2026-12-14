@@ -2,7 +2,7 @@
 // SERVICE WORKER — офлайн-кэш приложения.
 // ============================================================
 
-const VERSION = "tabel-v8";
+const VERSION = "tabel-v9";
 
 // Свои файлы — без них приложение офлайн не запустится вообще.
 // Если хоть один не скачался, установка ДОЛЖНА провалиться, чтобы
@@ -12,6 +12,8 @@ const CORE_ASSETS = [
   "./",
   "./index.html",
   "./app.js",
+  "./utilities.css", "./theme.css", "./payroll.js", "./ledger.js", "./dashboard.js", "./vault.js",
+  "./geologica-cyrillic.woff2","./geologica-latin.woff2",
   "./equipment.js",
   "./drivers.js",
   "./shifts.js",
@@ -27,13 +29,11 @@ const CORE_ASSETS = [
   "./manifest.json",
   "./icon-192.png",
   "./icon-512.png",
-];
+].map(file => /\.(js|css)$/.test(file) ? file + "?v=9" : file);
 
 // Внешние библиотеки — тоже нужны офлайн, но если какая-то разово не
 // скачалась, рушить установку из-за неё не стоит.
 const CDN_ASSETS = [
-  "https://cdn.tailwindcss.com",
-  "https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap",
   "https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js",
   "https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js",
   "https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js",

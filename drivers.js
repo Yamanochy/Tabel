@@ -88,15 +88,12 @@ function nskTryDeepLink() {
 
 function subscribeDrivers() {
   if (driversUnsub) return;
-  driversUnsub = db.collection("tabelDrivers").orderBy("fullName")
-    .onSnapshot((snap) => {
-      driversCache = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      driversLoaded = true;
-      if (currentTab === "drivers") render();
-      if (currentTab === "shifts" && !shiftFormOpen) render();
-      if (currentTab === "summary") render();
-      nskTryDeepLink();
-    }, (err) => console.error(err));
+  driversUnsub = observeLedger("drivers", db.collection("tabelDrivers").orderBy("fullName"), (snap) => {
+    driversCache = snap.docs.map(d=>({...d.data(),id:d.id}));
+    driversLoaded=true;
+    if(currentTab==="drivers" || currentTab==="shifts" && !shiftFormOpen) render();
+    nskTryDeepLink();
+    });
 
   // если блок правил для «Смены» ещё не добавлен, эти две подписки вернут
   // отказ — Табель при этом продолжает работать как раньше
@@ -190,12 +187,13 @@ function nskPhonesDiffer(a, b) {
 async function nskRetagDriverRecords(driverId, fullName, newUid) {
   const key = nameKey(fullName);
   const ops = [];
+  const unique = driversCache.filter(d => nameKey(d.fullName) === key).length === 1;
   (typeof shiftsCache !== "undefined" ? shiftsCache : []).forEach((s) => {
-    const mine = s.driverId === driverId || nameKey(s.driverName) === key;
+    const mine = s.driverId === driverId || (!s.driverId && unique && fullKey(s.driverName) === fullKey(fullName));
     if (mine && (s.driverUid || null) !== newUid) ops.push(db.collection("tabelShifts").doc(s.id));
   });
   (typeof advancesCache !== "undefined" ? advancesCache : []).forEach((a) => {
-    const mine = a.driverId === driverId || nameKey(a.driverName) === key;
+    const mine = a.driverId === driverId || (!a.driverId && unique && fullKey(a.driverName) === fullKey(fullName));
     if (mine && (a.driverUid || null) !== newUid) ops.push(db.collection("tabelAdvances").doc(a.id));
   });
   // одной пачкой база принимает не больше 500 изменений
@@ -768,6 +766,7 @@ function openDriverForm(existing, preset) {
     const errBox = card.querySelector("#df-error");
     const fail = (text) => { errBox.textContent = text; errBox.classList.remove("hidden"); };
     if (!fullName) return fail("Заполни хотя бы ФИО.");
+    if(existing?.confirmedPayrollNames?.length && nameKey(existing.fullName)!==nameKey(fullName))return fail("Сначала проверьте привязки старых записей в карточке на «Итого».");
 
     const newUid = nskRulesMissing ? oldUid : (card.querySelector("#df-link").value || null);
     const request = newUid ? nskRequestsCache.find((r) => r.id === newUid) : null;
@@ -784,6 +783,8 @@ function openDriverForm(existing, preset) {
       linkedUid: newUid,
       linkedEmail: newUid ? ((request && request.email) || (newUid === oldUid && existing.linkedEmail) || "") : "",
     };
+    if ([payload.hourlyRate,payload.shiftRate].some(v=>v!==null && (!Number.isFinite(v)||v<=0))) return fail("Ставка должна быть больше нуля.");
+    if (driversCache.some(d=>d.active!==false && d.id!==existing?.id && fullKey(d.fullName)===fullKey(fullName))) return fail("Такая карточка уже есть. Проверьте ФИО или добавьте отличительный признак.");
     if (newUid && !payload.hourlyRate && !payload.shiftRate) {
       return fail("Задай хотя бы одну ставку: без неё водитель не сможет внести смену в приложении.");
     }

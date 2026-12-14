@@ -36,7 +36,7 @@ function fmtRU(d) {
   return d.toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric" });
 }
 function fmtMoney(n) {
-  return Math.round(n || 0).toLocaleString("ru-RU") + " ₽";
+  return Number(n || 0).toLocaleString("ru-RU", {maximumFractionDigits:2}) + " ₽";
 }
 function todayISO() {
   const d = new Date();
@@ -80,6 +80,7 @@ function bestName(a, b) {
 }
 
 function startApp() {
+  initLedger();
   renderUserBar();
   buildNav();
   wireNav();
@@ -90,11 +91,7 @@ function startApp() {
   if (typeof subscribeShifts === "function") subscribeShifts();
   if (typeof subscribeAdvances === "function") subscribeAdvances();
   if (typeof subscribeDosatuyRef === "function") subscribeDosatuyRef();
-  if (typeof refreshPendingQueueCache === "function") {
-    refreshPendingQueueCache().then(() => { if (currentTab === "shifts") render(); });
-  }
-  if (typeof flushOfflineQueue === "function" && navigator.onLine) flushOfflineQueue();
-
+  refreshPendingQueueCache().then(() => { refreshLedger(); if(navigator.onLine) flushOfflineQueue(); });
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("sw.js").catch(() => {});
   }
@@ -111,12 +108,9 @@ function renderUserBar() {
 function buildNav() {
   const nav = document.getElementById("nav");
   const tabs = [
-    ["summary", ICONS.summary, "Итого"],
-    ["shifts", ICONS.shifts, "Смены"],
-    ["advances", ICONS.advances, "Авансы"],
-    ["drivers", ICONS.drivers, "Водители"],
-    ["equipment", ICONS.equipment, "Техника"],
-    ["dosatuy", ICONS.dosatuy, "Досатуй"],
+    ["summary", ICONS.summary, "Итого"],["debt",ICONS.coin,"Долги"],
+    ["shifts",ICONS.shifts,"Смены"],["advances",ICONS.advances,"Выплаты"],
+    ["more",'<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',"Ещё"]
   ];
   nav.innerHTML = tabs.map(([tab, icon, label]) => `
     <button class="tabbtn relative flex flex-col items-center gap-1 px-2 py-1 text-slate-400 text-[10px] font-medium" data-tab="${tab}">
@@ -127,13 +121,18 @@ function buildNav() {
 
 function wireNav() {
   document.querySelectorAll(".tabbtn").forEach((b) => {
-    b.onclick = () => { currentTab = b.dataset.tab; render(); };
+    b.onclick = () => goTab(b.dataset.tab);
   });
 }
 
 function render() {
-  if (currentTab !== "summary") document.getElementById("driver-summary")?.close();
+  updateStatus();
+  app.classList.toggle("wide", ["summary","debt"].includes(currentTab));
+  if (!["summary","debt"].includes(currentTab)) document.getElementById("driver-summary")?.close();
   if (currentTab === "summary") renderSummary();
+  else if (currentTab === "debt") renderSummary(true);
+  else if (currentTab === "more") renderMore();
+  else if (currentTab === "journal") renderJournal();
   else if (currentTab === "shifts") renderShifts();
   else if (currentTab === "advances") renderAdvances();
   else if (currentTab === "drivers") renderDrivers();
@@ -141,21 +140,26 @@ function render() {
   else if (currentTab === "dosatuy") renderDosatuyRef();
   else { currentTab = "summary"; renderSummary(); }
   document.querySelectorAll(".tabbtn").forEach((b) => {
-    b.classList.toggle("tab-active", b.dataset.tab === currentTab);
+    b.classList.toggle("tab-active", b.dataset.tab === (["drivers","dosatuy","equipment","journal"].includes(currentTab)?"more":currentTab));
   });
 }
 
 // месяц-переключатель, общий для нескольких вкладок
 function monthSwitcher() {
   const wrap = el("div", "bg-white rounded-xl border border-slate-200 p-3 flex items-center justify-between");
+  wrap.classList.add("month-switch");
   const prev = el("button", "w-8 h-8 rounded-lg bg-slate-100 text-slate-500 font-bold", "‹");
   const next = el("button", "w-8 h-8 rounded-lg bg-slate-100 text-slate-500 font-bold", "›");
   const label = el("div", "font-bold font-display text-diesel", `${MONTHS_RU[selectedMonth]} ${selectedYear}`);
+  prev.setAttribute("aria-label","Предыдущий месяц");
+  next.setAttribute("aria-label","Следующий месяц");
   prev.onclick = () => {
+    if (!leaveForm()) return;
     selectedMonth--; if (selectedMonth < 0) { selectedMonth = 11; selectedYear--; }
     render();
   };
   next.onclick = () => {
+    if (!leaveForm()) return;
     selectedMonth++; if (selectedMonth > 11) { selectedMonth = 0; selectedYear++; }
     render();
   };
@@ -163,194 +167,8 @@ function monthSwitcher() {
   return wrap;
 }
 
-// начислено/аванс/остаток по каждому человеку за выбранный месяц —
-// считаем по ФИО, объединяя заработок из смен в Новосибирске И из
-// Досатуй, чтобы аванс, выданный водителю Досатуй, вычитался из его
-// общего заработка, а не висел отдельной "минусовой" строкой
-function computeCombinedTotals() {
-  const perKey = {}; // ключ (фамилия+имя) -> { displayName, nsk, dosatuy, advanced }
-  const ensure = (name) => {
-    const key = nameKey(name);
-    if (!perKey[key]) perKey[key] = { displayName: name, nsk: 0, dosatuy: 0, advanced: 0 };
-    perKey[key].displayName = bestName(perKey[key].displayName, name);
-    return perKey[key];
-  };
-
-  (typeof shiftsCache !== "undefined" ? shiftsCache : []).forEach((s) => {
-    if (!inSelectedMonth(s.date, selectedYear, selectedMonth)) return;
-    ensure(s.driverName).nsk += Number(s.computedPay || 0);
-  });
-
-  if (typeof computeDosatuyTotals === "function") {
-    const dosatuyTotals = computeDosatuyTotals();
-    Object.keys(dosatuyTotals).forEach((name) => {
-      ensure(name).dosatuy = dosatuyTotals[name].total;
-    });
-  }
-
-  (typeof advancesCache !== "undefined" ? advancesCache : []).forEach((a) => {
-    if (!advanceInSelectedMonth(a, selectedYear, selectedMonth)) return;
-    ensure(a.driverName).advanced += Number(a.amount || 0);
-  });
-
-  // отдаём наружу по отображаемому имени — остальной код как был
-  const out = {};
-  Object.values(perKey).forEach((v) => { out[v.displayName] = { nsk: v.nsk, dosatuy: v.dosatuy, advanced: v.advanced }; });
-  return out;
-}
-
-function renderSummary() {
-  app.innerHTML = "";
-  const wrap = el("div", "space-y-3");
-  wrap.appendChild(monthSwitcher());
-
-  const combined = computeCombinedTotals();
-  const names = Object.keys(combined);
-  const grandNsk = names.reduce((s, n) => s + combined[n].nsk, 0);
-  const grandDosatuy = names.reduce((s, n) => s + combined[n].dosatuy, 0);
-
-  const grid = el("div", "grid grid-cols-2 gap-3");
-  grid.appendChild(statCard("Начислено · Новосибирск", fmtMoney(grandNsk)));
-  grid.appendChild(statCard("Начислено · Досатуй", fmtMoney(grandDosatuy)));
-  wrap.appendChild(grid);
-  wrap.appendChild(statCard("Всего по обеим бригадам", fmtMoney(grandNsk + grandDosatuy)));
-
-  const grandAdvanced = names.reduce((s, n) => s + combined[n].advanced, 0);
-  const grandRemain = (grandNsk + grandDosatuy) - grandAdvanced;
-  wrap.appendChild(statCard("Осталось выплатить всем", fmtMoney(grandRemain), grandRemain < 0 ? "text-brick" : "text-shift"));
-
-  if (names.length) {
-    const exportBtn = el("button", "w-full py-2.5 rounded-lg bg-white border border-diesel text-diesel font-semibold text-sm flex items-center justify-center", `${ICONS.coin}<span class="ml-1">Скачать реестр на выплату (Excel)</span>`);
-    exportBtn.onclick = () => exportPayrollExcel(combined, names);
-    wrap.appendChild(exportBtn);
-  }
-
-  wrap.appendChild(el("div", "text-xs font-bold text-slate-400 uppercase tracking-wide pt-1", "К выплате — по каждому человеку"));
-  const card = el("div", "bg-white rounded-xl border border-slate-200 overflow-hidden");
-  if (!names.length) {
-    card.appendChild(el("div", "p-5 text-sm text-slate-400 text-center", "За этот месяц пока нет ни начислений, ни авансов."));
-  } else {
-    const body = el("div", "divide-y divide-slate-100");
-    names.sort((a, b) => a.localeCompare(b)).forEach((name) => {
-      const t = combined[name];
-      const earned = t.nsk + t.dosatuy;
-      const remain = earned - t.advanced;
-      const row = el("button", "block w-full p-4 text-left hover:bg-slate-50 active:bg-slate-100 focus-visible:outline-offset-[-3px]");
-      row.type = "button";
-      row.setAttribute("aria-haspopup", "dialog");
-      row.onclick = () => {
-        // На слабой связи часть файлов могла прийти из прежнего офлайн-кэша.
-        if (typeof openDriverSummary !== "function" || typeof forEachDosatuyPay !== "function"
-            || typeof shiftsLoaded === "undefined" || typeof advancesLoaded === "undefined") {
-          alert("Карточка ещё не загрузилась. Открой Табель заново при стабильной связи.");
-          return;
-        }
-        openDriverSummary(name);
-      };
-      const breakdown = (t.nsk && t.dosatuy)
-        ? `<span class="block text-[11px] text-slate-500">Новосибирск ${fmtMoney(t.nsk)} + Досатуй ${fmtMoney(t.dosatuy)}</span>`
-        : "";
-      row.innerHTML = `
-        <span class="flex items-center justify-between gap-2 font-semibold text-slate-800">
-          <span class="min-w-0 break-words">${escapeHtml(name)}</span>
-          <svg aria-hidden="true" class="shrink-0 text-slate-400" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-        </span>
-        ${breakdown}
-        <span class="grid grid-cols-3 gap-2 text-center mt-2">
-          <span><span class="block text-[10px] text-slate-500">Начислено</span><span class="font-num font-bold text-diesel text-sm">${fmtMoney(earned)}</span></span>
-          <span><span class="block text-[10px] text-slate-500">Аванс</span><span class="font-num font-bold text-route-600 text-sm">${fmtMoney(t.advanced)}</span></span>
-          <span><span class="block text-[10px] text-slate-500">Остаток</span><span class="font-num font-bold ${remain < 0 ? "text-brick" : "text-shift"} text-sm">${fmtMoney(remain)}</span></span>
-        </span>`;
-      body.appendChild(row);
-    });
-    card.appendChild(body);
-  }
-  wrap.appendChild(card);
-  app.appendChild(wrap);
-  document.getElementById("driver-summary")?.refresh();
-}
-
 function statCard(label, value, colorClass) {
   const c = el("div", "bg-white rounded-xl border border-slate-200 p-3 text-center");
   c.innerHTML = `<div class="text-lg font-bold font-num ${colorClass || "text-diesel"}">${value}</div><div class="text-[10px] text-slate-400 mt-0.5">${label}</div>`;
   return c;
-}
-
-// находим карточку водителя по фамилии+имени (та же логика сопоставления,
-// что и везде), чтобы подтянуть реквизиты для реестра на выплату
-function driverBankInfo(name) {
-  const key = nameKey(name);
-  const same = driversCache.filter((d) => nameKey(d.fullName) === key);
-  // На одного человека может быть две карточки (старая убранная и новая).
-  // Реквизиты берём из действующей; если в ней они не заполнены — из той,
-  // где заполнены, чтобы строка реестра не осталась пустой.
-  const hasBank = (d) => !!(d.bankName || d.bankAccount);
-  const match = same.find((d) => d.active !== false && hasBank(d)) || same.find(hasBank) || same[0];
-  const active = same.filter((d) => d.active !== false);
-  return {
-    bank: (match && match.bankName) || "", account: (match && match.bankAccount) || "",
-    source: match, profile: active[0] || match, multipleActive: active.length > 1,
-  };
-}
-
-// Реестр на выплату и детализация — в том же оформлении, что реестр
-// перевозок в Досатуе (общий файл xl-sheet.js).
-function exportPayrollExcel(combined, names) {
-  if (typeof XLSX === "undefined" || typeof xlBuildSheet !== "function") {
-    alert("Не удалось загрузить модуль Excel — нужен интернет. Открой Табель при хорошей связи и попробуй ещё раз.");
-    return;
-  }
-  const sorted = names.slice().sort((a, b) => a.localeCompare(b, "ru"));
-  const monthLine = `Расчётный месяц: ${MONTHS_RU[selectedMonth]} ${selectedYear}`;
-  const subtitle = "Табель · Новосибирск и Досатуй";
-  const money = { align: "right", numFmt: "#,##0" };
-  const sum = (pick) => sorted.reduce((s, n) => s + pick(combined[n]), 0);
-  const remainOf = (t) => (t.nsk + t.dosatuy) - t.advanced;
-
-  const ws1 = xlBuildSheet({
-    title: "РЕЕСТР НА ВЫПЛАТУ",
-    subtitle,
-    lines: [monthLine],
-    columns: [
-      { title: "№", width: 5, align: "center" },
-      { title: "ФИО", width: 34, wrap: true },
-      { title: "Банк", width: 20, wrap: true },
-      { title: "Счёт / карта", width: 28 },
-      { title: "Остаток к выплате, ₽", width: 20, ...money },
-    ],
-    rows: sorted.map((name, i) => {
-      const bank = driverBankInfo(name);
-      // счёт — всегда текстом: длинный номер Excel иначе превратит в «4,08E+19»
-      return [i + 1, name, bank.bank, String(bank.account || ""), remainOf(combined[name])];
-    }),
-    total: { label: `ИТОГО к выплате: ${sorted.length} чел.`, span: 4, values: { 4: sum(remainOf) } },
-  });
-
-  const ws2 = xlBuildSheet({
-    title: "ДЕТАЛИЗАЦИЯ НАЧИСЛЕНИЙ",
-    subtitle,
-    lines: [monthLine],
-    columns: [
-      { title: "ФИО", width: 34, wrap: true },
-      { title: "Начислено · Новосибирск, ₽", width: 18, ...money },
-      { title: "Начислено · Досатуй, ₽", width: 18, ...money },
-      { title: "Начислено всего, ₽", width: 18, ...money },
-      { title: "Аванс, ₽", width: 16, ...money },
-      { title: "Остаток, ₽", width: 16, ...money },
-    ],
-    rows: sorted.map((name) => {
-      const t = combined[name];
-      const earned = t.nsk + t.dosatuy;
-      return [name, t.nsk, t.dosatuy, earned, t.advanced, earned - t.advanced];
-    }),
-    total: {
-      label: "ИТОГО", span: 1,
-      values: { 1: sum((t) => t.nsk), 2: sum((t) => t.dosatuy), 3: sum((t) => t.nsk + t.dosatuy), 4: sum((t) => t.advanced), 5: sum(remainOf) },
-    },
-  });
-
-  const wb = XLSX.utils.book_new();
-  xlAppendSheet(wb, ws1, "Реестр на выплату");
-  xlAppendSheet(wb, ws2, "Детализация", { landscape: true });
-  xlSaveFile(wb, `Табель_${MONTHS_RU[selectedMonth]}_${selectedYear}.xlsx`);
 }

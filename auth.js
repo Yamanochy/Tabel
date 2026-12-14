@@ -11,6 +11,7 @@ const authScreen = document.getElementById("auth-screen");
 const shell = document.getElementById("app-shell");
 
 function renderAuthScreen(message = "", isError = false) {
+  stopLedger();
   document.getElementById("driver-summary")?.close();
   authScreen.classList.remove("hidden");
   shell.classList.add("hidden");
@@ -99,7 +100,17 @@ function friendlyAuthError(e) {
   return map[e.code] || ("Ошибка: " + e.message);
 }
 
-auth.onAuthStateChanged((user) => {
+// Если при обновлении сеть отдала неполный комплект, не запускаем старую очередь.
+if(typeof initLedger!=="function" || typeof makePayroll!=="function" || typeof renderSummary!=="function" ||
+   typeof scheduleCheckpoint!=="function" || typeof saveNewEntry!=="function"){
+  authScreen.className="min-h-screen p-5";
+  authScreen.textContent="Обновление не загрузилось полностью. Откройте Табель при стабильной связи. Не очищайте данные.";
+  const retry=document.createElement("button");
+  retry.textContent="Загрузить заново";
+  retry.style.cssText="padding:14px;background:#ffd164;border-radius:12px;display:block;margin-top:16px";
+  retry.onclick=()=>location.replace("./index.html?release=9");
+  authScreen.append(retry);
+}else auth.onAuthStateChanged((user) => {
   if (!user) {
     currentUser = null;
     renderAuthScreen();
@@ -118,11 +129,13 @@ auth.onAuthStateChanged((user) => {
   // подхватываем имя из уже существующего профиля в Досатуй, чтобы не
   // заводить его заново — это тот же Firestore-проект
   db.collection("users").doc(user.uid).get().then((doc) => {
+    if(currentUser!==user)return;
     currentProfileName = (doc.exists && doc.data().name) || user.email;
     authScreen.classList.add("hidden");
     shell.classList.remove("hidden");
     startApp();
   }).catch(() => {
+    if(currentUser!==user)return;
     currentProfileName = user.email;
     authScreen.classList.add("hidden");
     shell.classList.remove("hidden");

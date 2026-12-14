@@ -24,13 +24,12 @@ let shiftSelectedFiles = [];
 
 function subscribeShifts() {
   if (shiftsUnsub) return;
-  shiftsUnsub = db.collection("tabelShifts").orderBy("date", "desc")
-    .onSnapshot((snap) => {
-      shiftsCache = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      shiftsLoaded = true;
-      if (currentTab === "shifts" && !shiftFormOpen) render();
-      if (currentTab === "summary") render();
-    }, (err) => console.error(err));
+  shiftsUnsub = observeLedger("shifts", db.collection("tabelShifts").orderBy("date", "desc"), (snap) => {
+    allShifts = snap.docs.map(d=>({...d.data(),id:d.id}));
+    shiftsCache = allShifts.filter(d=>!d.voided);
+    shiftsLoaded=true;
+    if(currentTab==="shifts" && !shiftFormOpen) render();
+    });
 
   if (!customersUnsub) {
     customersUnsub = db.collection("nskConfig").doc("lists").onSnapshot((snap) => {
@@ -99,6 +98,7 @@ function renderShifts() {
   wrap.appendChild(monthSwitcher());
 
   if (shiftFormOpen) {
+    if(shiftEditingId&&!shiftsCache.some(s=>s.id===shiftEditingId)){shiftFormOpen=false;shiftEditingId=null;render();return}
     wrap.appendChild(renderShiftForm(shiftEditingId ? shiftsCache.find((s) => s.id === shiftEditingId) : null));
     app.appendChild(wrap);
     return;
@@ -106,7 +106,7 @@ function renderShifts() {
 
   const addBtn = el("button", "w-full py-2.5 rounded-lg bg-diesel text-white font-semibold text-sm flex items-center justify-center", `${ICONS.plus}<span class="ml-1">Добавить смену</span>`);
   addBtn.onclick = () => { shiftFormOpen = true; shiftEditingId = null; shiftSelectedFiles = []; render(); };
-  wrap.appendChild(addBtn);
+  wrap.appendChild(locked()?el("div","notice","Месяц закрыт для изменений."):addBtn);
 
   renderPendingBanner(wrap);
 
@@ -117,7 +117,7 @@ function renderShifts() {
   } else {
     const body = el("div", "divide-y divide-slate-100");
     list.forEach((s) => {
-      const row = el("div", "p-4 flex gap-3");
+      const row = el("div", "shift-record p-4 flex gap-3");
       const thumbWrap = el("div", "shrink-0 w-16 h-16 rounded-lg bg-slate-100 overflow-hidden flex items-center justify-center");
       if (s.photoUrls && s.photoUrls[0]) {
         const img = el("img", "w-16 h-16 object-cover cursor-pointer");
@@ -135,18 +135,11 @@ function renderShifts() {
         ${shiftCustomerName(s) ? `<div class="text-xs text-slate-500">${escapeHtml(shiftCustomerName(s))}</div>` : ""}
         <div class="text-xs text-slate-400">${s.payType === "hourly" ? (s.hours + " ч × " + fmtMoney(s.rate)) : ("посменно · " + fmtMoney(s.rate))}</div>
         ${shiftSourceTag(s)}`;
-      info.onclick = () => { shiftFormOpen = true; shiftEditingId = s.id; shiftSelectedFiles = []; render(); };
+      info.onclick = () => { if(locked())return alert("Месяц закрыт."); shiftFormOpen = true; shiftEditingId = s.id; shiftSelectedFiles = []; render(); };
       row.appendChild(info);
       const right = el("div", "text-right shrink-0 flex flex-col items-end gap-1");
       right.innerHTML = `<div class="font-bold font-num text-diesel">${fmtMoney(s.computedPay)}</div>`;
-      const del = el("button", "text-slate-300 hover:text-brick text-xs", "✕");
-      del.onclick = async (ev) => {
-        ev.stopPropagation();
-        if (confirm(`Удалить смену ${escapeHtml(s.driverName)} за ${fmtRU(new Date(s.date + "T00:00:00"))}?`)) {
-          await db.collection("tabelShifts").doc(s.id).delete();
-        }
-      };
-      right.appendChild(del);
+      right.appendChild(journalButton("shift",s));
       row.appendChild(right);
       body.appendChild(row);
     });
@@ -332,19 +325,23 @@ function renderShiftForm(existing) {
       return;
     }
     const driver = driversCache.find((d) => d.id === driverId);
+    if(!driver)return alert("Обновите список водителей.");
     const equipment = equipmentCache.find((e) => e.id === equipmentId);
     const hours = Number(hoursInput.value) || 0;
     const rate = rateFor(chosenPayType);
-    if (!rate) {
+    if (!(rate>0) || !Number.isFinite(rate)) {
       errBox.textContent = `У водителя не задана ${chosenPayType === "hourly" ? "почасовая" : "посменная"} ставка.`;
       errBox.classList.remove("hidden");
       return;
     }
-    if (chosenPayType === "hourly" && !hours) {
-      errBox.textContent = "Укажи количество часов.";
+    if (chosenPayType === "hourly" && (!Number.isFinite(hours)||hours<=0||hours>24)) {
+      errBox.textContent = "Укажите число часов больше нуля и не более 24.";
       errBox.classList.remove("hidden");
       return;
     }
+    if(locked(datePeriod(date)))return alert("Этот месяц закрыт.");
+    if(!existing && [...shiftsCache,...pendingQueueCache.filter(q=>q.kind==="shift").map(q=>q.payload)].some(x=>x.date===date && x.driverId===driverId && x.computedPay===computeShiftPay(chosenPayType,rate,hours)) &&
+       !confirm("У водителя уже есть смена за этот день на такую сумму. Добавить ещё одну?"))return;
     errBox.classList.add("hidden");
     saveBtn.disabled = true;
 
@@ -371,11 +368,16 @@ function renderShiftForm(existing) {
     // правке — тогда смена, которую водитель внёс сам, после исправления
     // руководителем становилась «сменой руководителя».
     const createdBy = { createdByUid: currentUser.uid, createdByName: currentProfileName };
-    const editedBy = {
-      managerEdited: true, // с этой меткой водитель больше не может править смену
-      editedByUid: currentUser.uid, editedByName: currentProfileName,
-      editedAt: firebase.firestore.FieldValue.serverTimestamp(),
-    };
+    if(existing && existing.driverId===driverId){
+      payload.driverName=existing.driverName;
+      payload.driverUid=existing.driverUid||null;
+    }
+    if(existing && (existing.equipmentId||"")===equipmentId) payload.equipmentName=existing.equipmentName||"";
+    if(existing && existing.customerId && !customerOptions.some(c=>c.id===existing.customerId) && !customerSelect?.value){
+      delete payload.customerId;delete payload.customerName;
+    }
+    const reason=existing ? prompt("Причина исправления смены", "Уточнение данных") : "";
+    if(existing&&!reason?.trim()){saveBtn.disabled=false;return}
 
     let resizedBlobs = [];
     try {
@@ -391,37 +393,16 @@ function renderShiftForm(existing) {
     }
 
     try {
-      if (!navigator.onLine) throw new Error("OFFLINE");
-      const newUrls = [];
-      for (let i = 0; i < resizedBlobs.length; i++) {
-        saveBtn.textContent = `Загружаю фото ${i + 1}/${resizedBlobs.length}…`;
-        newUrls.push(await uploadToCloudinary(resizedBlobs[i]));
-      }
-      if (existing) {
-        const photoUrls = [...shiftExistingPhotos, ...newUrls];
-        await db.collection("tabelShifts").doc(existing.id).update({ ...payload, ...editedBy, photoUrls });
-      } else {
-        await db.collection("tabelShifts").add({ ...payload, ...createdBy, photoUrls: newUrls, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
-      }
-      shiftFormOpen = false; shiftEditingId = null; shiftSelectedFiles = [];
-      render();
-    } catch (e) {
-      if (existing || !looksLikeNetworkError(e)) {
-        errBox.textContent = "Не получилось сохранить: " + e.message;
-        errBox.classList.remove("hidden");
-        saveBtn.disabled = false; saveBtn.textContent = "Сохранить";
-        return;
-      }
-      try {
-        await queueAdd("shift", { ...payload, ...createdBy }, resizedBlobs);
-        await refreshPendingQueueCache();
-        shiftFormOpen = false; shiftEditingId = null; shiftSelectedFiles = [];
-        render();
-      } catch (e2) {
-        errBox.textContent = "Не получилось сохранить даже локально: " + e2.message;
-        errBox.classList.remove("hidden");
-        saveBtn.disabled = false; saveBtn.textContent = "Сохранить";
-      }
+      if(existing){
+        const urls=[];
+        for(const blob of resizedBlobs)urls.push(await uploadToCloudinary(blob));
+        await updateEntry("shift",existing,{...payload,photoUrls:[...shiftExistingPhotos,...urls]},"Правка",reason.trim());
+      }else await saveNewEntry("shift",{...payload,...createdBy},resizedBlobs);
+      shiftFormOpen=false;shiftEditingId=null;shiftSelectedFiles=[];
+      const p=datePeriod(date);selectedYear=p.year;selectedMonth=p.month;render();
+    }catch(e){
+      errBox.textContent="Не удалось сохранить. "+e.message;
+      errBox.classList.remove("hidden");saveBtn.disabled=false;saveBtn.textContent="Сохранить";
     }
   };
 
@@ -434,7 +415,7 @@ function renderPendingBanner(wrap) {
   const banner = el("div", "bg-route/10 border border-route/40 rounded-xl p-3 flex items-center gap-2");
   banner.innerHTML = `<div class="text-xs text-route-600 font-medium flex-1">${items.length} запис${items.length === 1 ? "ь ждёт" : "и ждут"} интернета — отправится само</div>`;
   const retryBtn = el("button", "text-[11px] font-semibold text-route-600 bg-white px-2.5 py-1.5 rounded-lg shrink-0", "Проверить сейчас");
-  retryBtn.onclick = () => { retryBtn.textContent = "…"; flushOfflineQueue(); };
+  retryBtn.onclick = () => { retryBtn.textContent = "…"; flushOfflineQueue(true); };
   banner.appendChild(retryBtn);
   wrap.appendChild(banner);
 }

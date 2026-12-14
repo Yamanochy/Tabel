@@ -12,24 +12,18 @@ let dosatuyTtnLoaded = false, dosatuyMaintLoaded = false;
 let dosatuyUnsub1 = null, dosatuyUnsub2 = null;
 
 function subscribeDosatuyRef() {
-  if (!dosatuyUnsub1) {
-    dosatuyUnsub1 = db.collection("ttnDocs").onSnapshot((snap) => {
-      dosatuyTtnCache = snap.docs.map((d) => d.data());
-      dosatuyTtnLoaded = true;
-      if (currentTab === "dosatuy" || currentTab === "summary") render();
-    }, () => {});
-  }
-  if (!dosatuyUnsub2) {
-    dosatuyUnsub2 = db.collection("maintenanceDocs").onSnapshot((snap) => {
-      dosatuyMaintCache = snap.docs.map((d) => d.data());
-      dosatuyMaintLoaded = true;
-      if (currentTab === "dosatuy" || currentTab === "summary") render();
-    }, () => {});
-  }
+  if(!dosatuyUnsub1)dosatuyUnsub1=observeLedger("trips",db.collection("ttnDocs"),snap=>{
+    dosatuyTtnCache=snap.docs.map(d=>({...d.data(),id:d.id}));dosatuyTtnLoaded=true;
+    if(currentTab==="dosatuy")render();
+  });
+  if(!dosatuyUnsub2)dosatuyUnsub2=observeLedger("service",db.collection("maintenanceDocs"),snap=>{
+    dosatuyMaintCache=snap.docs.map(d=>({...d.data(),id:d.id}));dosatuyMaintLoaded=true;
+    if(currentTab==="dosatuy")render();
+  });
 }
 
 function maintBasePayRef(doc) {
-  if (doc.type === "Ремонт" && doc.repairPrice) return Number(doc.repairPrice);
+  if (Number(doc.repairPrice)>0) return Number(doc.repairPrice);
   return 6000;
 }
 
@@ -38,8 +32,9 @@ function forEachDosatuyPay(visit) {
   dosatuyTtnCache.forEach((d) => visit(d.driverName, d.ttnDate, 6000, "trip", d));
   dosatuyMaintCache.forEach((m) => {
     const workers = [m.primaryWorker, m.secondaryWorker].filter(Boolean);
-    const share = workers.length === 2 ? Math.round(maintBasePayRef(m) / 2) : maintBasePayRef(m);
-    workers.forEach((w) => visit(w, m.date, share, "maint", m));
+    const total = maintBasePayRef(m);
+    workers.forEach((w,i) => visit(w, m.date, workers.length===1 ? total :
+      (i===0 ? Math.ceil(total/2) : Math.floor(total/2)), "maint", m));
   });
 }
 
@@ -50,7 +45,7 @@ function forEachDosatuyPay(visit) {
 function computeDosatuyTotals() {
   const perKey = {}; // key -> { displayName, shifts, maint, total }
   const ensure = (name) => {
-    const key = nameKey(name);
+    const key = fullKey(name);
     if (!perKey[key]) perKey[key] = { displayName: name, shifts: 0, maint: 0, total: 0 };
     perKey[key].displayName = bestName(perKey[key].displayName, name);
     return perKey[key];
