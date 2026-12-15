@@ -108,7 +108,7 @@ if(typeof initLedger!=="function" || typeof makePayroll!=="function" || typeof r
   const retry=document.createElement("button");
   retry.textContent="Загрузить заново";
   retry.style.cssText="padding:14px;background:#ffd164;border-radius:12px;display:block;margin-top:16px";
-  retry.onclick=()=>location.replace("./index.html?release=9");
+  retry.onclick=()=>location.replace("./index.html?release=10");
   authScreen.append(retry);
 }else auth.onAuthStateChanged((user) => {
   if (!user) {

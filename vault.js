@@ -63,6 +63,7 @@ async function checkpoint(force = false) {
     tabelAdvances: allPayments,
     tabelDrivers: driversCache,
     tabelEquipment: equipmentCache,
+    tripRates: { version: 1, rates: dosatuyRates },
     ttnDocs: dosatuyTtnCache,
     maintenanceDocs: dosatuyMaintCache,
     periods: locks,

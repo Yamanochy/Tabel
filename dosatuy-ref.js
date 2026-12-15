@@ -11,7 +11,15 @@ let dosatuyMaintCache = [];
 let dosatuyTtnLoaded = false, dosatuyMaintLoaded = false;
 let dosatuyUnsub1 = null, dosatuyUnsub2 = null;
 
+let dosatuyRates = TripRates.initial, dosatuyRateUnsub = null;
+
 function subscribeDosatuyRef() {
+  if (!dosatuyRateUnsub) dosatuyRateUnsub = observeLedger("rates", TripRates.ref(db), snap => {
+    try {
+      if (snap.exists || !snap.metadata.fromCache) dosatuyRates = TripRates.read(snap);
+    } catch { statuses.rates = "error"; }
+    if (currentTab === "dosatuy") render();
+  });
   if(!dosatuyUnsub1)dosatuyUnsub1=observeLedger("trips",db.collection("ttnDocs"),snap=>{
     dosatuyTtnCache=snap.docs.map(d=>({...d.data(),id:d.id}));dosatuyTtnLoaded=true;
     if(currentTab==="dosatuy")render();
@@ -29,7 +37,7 @@ function maintBasePayRef(doc) {
 
 // Одинаковые начисления для сводки, вкладки «Досатуй» и истории водителя.
 function forEachDosatuyPay(visit) {
-  dosatuyTtnCache.forEach((d) => visit(d.driverName, d.ttnDate, 6000, "trip", d));
+  dosatuyTtnCache.forEach((d) => visit(d.driverName, d.ttnDate, TripRates.amount(d.ttnDate, dosatuyRates), "trip", d));
   dosatuyMaintCache.forEach((m) => {
     const workers = [m.primaryWorker, m.secondaryWorker].filter(Boolean);
     const total = maintBasePayRef(m);
@@ -68,6 +76,7 @@ function renderDosatuyRef() {
   app.innerHTML = "";
   const wrap = el("div", "space-y-3");
   wrap.appendChild(monthSwitcher());
+  if (syncState().reason) wrap.appendChild(el("div", "muted", "Суммы предварительные. " + syncState().reason));
 
   wrap.appendChild((() => {
     const c = el("div", "bg-white rounded-xl border border-slate-200 p-3 flex items-center gap-2");

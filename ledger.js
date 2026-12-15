@@ -5,6 +5,7 @@ const sourceNames = {
   drivers: "водители",
   shifts: "смены",
   payments: "выплаты",
+  rates: "ставки за рейсы",
   trips: "рейсы",
   service: "ТО",
   locks: "периоды",
@@ -101,6 +102,7 @@ function stopLedger() {
     driversUnsub,
     shiftsUnsub,
     advancesUnsub,
+    dosatuyRateUnsub,
     dosatuyUnsub1,
     dosatuyUnsub2,
     customersUnsub,
@@ -113,6 +115,7 @@ function stopLedger() {
     driversUnsub =
     shiftsUnsub =
     advancesUnsub =
+    dosatuyRateUnsub =
     dosatuyUnsub1 =
     dosatuyUnsub2 =
     customersUnsub =
@@ -125,6 +128,7 @@ function stopLedger() {
   advancesCache = [];
   allShifts = [];
   allPayments = [];
+  dosatuyRates = TripRates.initial;
   dosatuyTtnCache = [];
   dosatuyMaintCache = [];
   customersCache = [];

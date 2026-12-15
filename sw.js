@@ -2,7 +2,7 @@
 // SERVICE WORKER — офлайн-кэш приложения.
 // ============================================================
 
-const VERSION = "tabel-v9";
+const VERSION = "tabel-v10";
 
 // Свои файлы — без них приложение офлайн не запустится вообще.
 // Если хоть один не скачался, установка ДОЛЖНА провалиться, чтобы
@@ -18,6 +18,7 @@ const CORE_ASSETS = [
   "./drivers.js",
   "./shifts.js",
   "./advances.js",
+  "./trip-rates.js",
   "./dosatuy-ref.js",
   "./driver-summary.js",
   "./offline-queue.js",
@@ -29,7 +30,7 @@ const CORE_ASSETS = [
   "./manifest.json",
   "./icon-192.png",
   "./icon-512.png",
-].map(file => /\.(js|css)$/.test(file) ? file + "?v=9" : file);
+].map(file => /\.(js|css)$/.test(file) ? file + "?v=10" : file);
 
 // Внешние библиотеки — тоже нужны офлайн, но если какая-то разово не
 // скачалась, рушить установку из-за неё не стоит.
