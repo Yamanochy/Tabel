@@ -79,8 +79,8 @@ function makePayroll() {
       note: s.note,
     });
   }
-  forEachDosatuyPay((name, date, amount, kind, doc) => {
-    const p = slot(resolve(name), datePeriod(date));
+  forEachDosatuyPay((name, date, amount, kind, doc, ref) => {
+    const p = slot(resolve(name,ref?.payrollId), datePeriod(date));
     if (!p) return;
     p.dosatuy += amount;
     p.work.push({ date, amount, label: (kind === "trip" ? "Рейс" : doc.type || "ТО / ремонт") + " · Досатуй" });

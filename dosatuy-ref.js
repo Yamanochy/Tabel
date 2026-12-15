@@ -37,12 +37,15 @@ function maintBasePayRef(doc) {
 
 // Одинаковые начисления для сводки, вкладки «Досатуй» и истории водителя.
 function forEachDosatuyPay(visit) {
-  dosatuyTtnCache.forEach((d) => visit(d.driverName, d.ttnDate, TripRates.amount(d.ttnDate, dosatuyRates), "trip", d));
+  dosatuyTtnCache.forEach((d) => {
+    if (!d.voided) visit(d.driverName, d.ttnDate, TripRates.amount(d.ttnDate, dosatuyRates), "trip", d, d.driverRef);
+  });
   dosatuyMaintCache.forEach((m) => {
+    if (m.voided) return;
     const workers = [m.primaryWorker, m.secondaryWorker].filter(Boolean);
     const total = maintBasePayRef(m);
     workers.forEach((w,i) => visit(w, m.date, workers.length===1 ? total :
-      (i===0 ? Math.ceil(total/2) : Math.floor(total/2)), "maint", m));
+      (i===0 ? Math.ceil(total/2) : Math.floor(total/2)), "maint", m, i ? m.secondaryRef : m.primaryRef));
   });
 }
 
